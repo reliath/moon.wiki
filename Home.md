@@ -61,4 +61,72 @@ moon.async(function()
 end)
 ```
 
+# 메시지 등록
+
+1. lua 메세지 타입에 대한 핸들러 함수 등록하기
+
+```lua
+local command = {}
+
+command.HELLO = function()
+    return "world"
+end
+
+moon.dispatch("lua", function(sender, session, cmd, ...)
+    local f = command[cmd]
+    if f then
+        f(...)
+    else
+        error(string.format("Unknown command %s", tostring(cmd)))
+    end
+end)
+
+--- 기타 서비스
+moon.send("lua", id, "HELLO", ...)
+```
+1. 사용자 지정 메시지 유형 등록
+
+```lua
+local PTYPE_CLIENT = 100 --기본 제공 정의와 충돌을 방지하려면 100 이상(1-255)을 권장합니다.
+
+moon.register_protocol({
+	name = "client",
+	PTYPE = PTYPE_CLIENT,
+	pack = function(...) --선택 사항으로, 메시지를 보낼 때 호출됩니다.(moon.send, moon.call)
+		-- body
+	end,
+	unpack = function(sz, len) --선택 사항, 메시지 수신 시 호출
+		-- body
+	end,
+	dispatch = function(sender, session, ...)
+
+	end
+})
+
+---사용자 정의 구문 분석이 필요한 경우, 성능 관련 상황에서 자주 사용되는 israw = true로 설정합니다.
+moon.register_protocol({
+	name = "client",
+	PTYPE = PTYPE_CLIENT,
+    israw = true,
+	dispatch = function(msg)
+        ---메시지 관련 정보 얻기
+        ---'S' message:sender()
+        ---
+        ---'R' message:receiver()
+        ---
+        ---'E' message:sessionid()
+        ---
+        ---'Z' message:bytes()
+        ---
+        ---'N' message:size()
+        ---
+        ---'B' message:buffer()
+        ---
+        ---'C' C-Pointer + size
+
+        ---온디맨드 액세스
+        print(moon.decode(msg,"C"))
+	end
+})
+```
 
