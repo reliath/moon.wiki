@@ -27,3 +27,38 @@ Lua의 API 래퍼는 `스카이넷`을 기반으로 하므로 `스카이넷`과 
 
 오늘날 게임은 단일 게임 서버 프로세스를 `노드`라고 할 수 있고 여러 `노드`가 `클러스터`를 형성 할 수 있으며 `클러스터 서비스`는 간단한 프로세스 간 통신 기능을 제공하며 기본적으로 요구 사항을 충족 할 수 있기 때문에 서비스간에 상호 작용해야하는 경우가 종종 있습니다.
 
+# 메시지 디자인
+
+서비스는 내부적으로 메시지를 사용하여 통신하는데, 일반적으로 메시지 포인터를 전달하여 프로세스 간 통신보다 훨씬 효율적입니다.
+
+```cpp
+class message{
+    private:
+        uint8_t type_ = 0;// 메시지 유형
+        uint32_t sender_ = 0;//발신자 서비스 아이디
+        uint32_t receiver_ = 0;//수신자 서비스 ID
+        int32_t sessionid_ = 0;//세션
+        std::shared_ptr<moon::buffer> data_;//메시지 데이터
+}
+```
+
+메세지 형식은 서로 다른 소스의 메시지를 구분하고 각각에 대해 서로 다른 코딩 및 디코딩 규칙을 사용자 정의하는 데 사용됩니다. lua 객체 직렬화 형식을 사용하는 lua type 메시지는 일반적으로 내부 서버 통신에 사용됩니다.
+
+네트워크 메시지의 경우 sender는 socket fd, 타이머 메시지의 경우 sender는 timerid, 브로드캐스트 메시지의 경우 sender=0, 그 외의 경우에는 발신자 서비스 id를 의미합니다.
+
+메시지의 데이터는 메세지 형식에 따라 인코딩되며, 논리 계층은 일반적으로 루아 객체를 직렬화하는 방법인 루아 인코딩에 사용됩니다.
+
+Session ID는 요청-응답 모드에서 동기 코드와 같은 비동기 코드 작성을 용이하게 하기 위해 사용됩니다. 때때로 메시지를 보내고 메시지 처리 결과를 얻고자 할 때, SessionID와 함께 메시지를 보내고 lua coroutine을 바인딩하면 상대방이 이를 수신하고 세션아이디를 다시 보내 lua coroutine resume을 트리거할 수 있습니다, 다음 코드와 같이 other_service_id로 표시되는 서비스가 func_add 함수를 제공한다고 가정합니다:
+
+```lua
+moon.async(function()
+    local res,err = moon.call("lua",other_service_id,"func_add",1,2)
+    res가 아니라면
+        print(err)
+    else
+        print(res) --output 3
+    end
+end)
+```
+
+
