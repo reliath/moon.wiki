@@ -48,7 +48,7 @@ class message{
 
 메시지의 데이터는 메세지 형식에 따라 인코딩되며, 논리 계층은 일반적으로 루아 객체를 직렬화하는 방법인 루아 인코딩에 사용됩니다.
 
-Session ID는 요청-응답 모드에서 동기 코드와 같은 비동기 코드 작성을 용이하게 하기 위해 사용됩니다. 때때로 메시지를 보내고 메시지 처리 결과를 얻고자 할 때, SessionID와 함께 메시지를 보내고 lua coroutine을 바인딩하면 상대방이 이를 수신하고 세션아이디를 다시 보내 lua coroutine resume을 트리거할 수 있습니다, 다음 코드와 같이 other_service_id로 표시되는 서비스가 func_add 함수를 제공한다고 가정합니다:
+Session ID는 요청-응답 모드에서 동기 코드와 같은 비동기 코드 작성을 용이하게 하기 위해 사용됩니다. 때때로 메시지를 보내고 메시지 처리 결과를 얻고자 할 때, SessionID와 함께 메시지를 보내고 lua concurrent을 바인딩하면 상대방이 이를 수신하고 세션아이디를 다시 보내 lua concurrent resume을 트리거할 수 있습니다, 다음 코드와 같이 other_service_id로 표시되는 서비스가 func_add 함수를 제공한다고 가정합니다:
 
 ```lua
 moon.async(function()
@@ -84,7 +84,7 @@ end)
 --- 기타 서비스
 moon.send("lua", id, "HELLO", ...)
 ```
-1. 사용자 지정 메시지 유형 등록
+2. 사용자 지정 메시지 유형 등록
 
 ```lua
 local PTYPE_CLIENT = 100 --기본 제공 정의와 충돌을 방지하려면 100 이상(1-255)을 권장합니다.
@@ -130,3 +130,100 @@ moon.register_protocol({
 })
 ```
 
+# 메시지 보내기 및 받기
+1. 콜백 접근 방식
+moon에서 서비스 간 통신을 위해서는 메시지를 보내야 하는데, 이는 일반적으로 로직을 처리하기 위해 콜백 함수를 등록하여 비동기 프로세스를 수행합니다:
+
+```lua
+--발신자
+--결과 콜백 처리를 위해서 먼저 등록한다
+local command = {}
+
+command.ADDRESULT = function(sender, result)
+    print(result)
+end
+
+--여기서는 콜백 등록 로직이 생략되었습니다.
+
+--메세지 보내기
+moon.send('lua', serviceid,"ADD",1,2)
+```
+
+```lua
+--수신측
+local command = {}
+
+command.ADD = function(sender, a,b)
+    --발신자에게 결과 반환
+    moon.send('lua', sender,'ADDRESULT', a+b)
+end
+```
+
+# 콜백 함수를 루아 concurrent로 대체하기
+moon.call 과 moon.response의 조합
+
+* 발신자: 고유 ID를 생성하고, 동시 프로세스를 생성하고, ID-공동 작업자 매핑을 저장합니다. 메시지를 보내고, 수신자에게 동시 ID를 전송하고, 동시 스레드를 중단합니다.
+* 수신자: 메시지를 수신하고 로직을 처리한 후 결과와 수신한 동시 ID를 발신자에게 반환합니다.
+* 발신자: 일반 콜백 함수를 등록하고 결과 데이터를 수신한 후 동시 프로세스 ID를 기준으로 동시 프로세스를 깨웁니다.
+
+```lua
+--발신자
+--moon.async 실제로 동시 프로세스 생성
+moon.async(function()
+    --콜백 함수를 등록할 필요 없이 동시 프로세스를 사용하여 다른 서비스에 요청을 보내고 호출 결과를 기다립니다.
+    local result = moon.call('lua', serviceid,"ADD",1,2)
+    print(result)
+end)
+```
+
+```lua
+--수신측
+local command = {}
+--sessionid 호출자의 동시 프로세스 ID를 저장하는 데 사용됩니다.
+command.ADD = function(sender,sessionid,a,b)
+    --발신자에게 결과 반환
+    moon.response('lua',sender,sessionid,a+b)
+end
+```
+
+# 서비스
+moon 단위의 서비스는 스레드 스케줄링의 가장 작은 단위이며, Lua 서비스는 LuaVM으로 표현되며 독점 또는 공유 스레드가 될 수 있습니다. 서로 다른 Lua 서비스는 서로 직접 액세스할 수 없으며 메시지 통신을 통해서만 상호 작용할 수 있습니다. 서비스는 고유 서비스와 일반 서비스로 나뉘며, 서비스를 생성하기 위한 달의 API는 `moon.new_service(sype, config)`입니다.
+
+## 고유 서비스
+게임 서버에는 Gate, Center, WorldMap, DB Proxy와 같은 런타임 상주 모듈이 있는 경우가 많습니다. 이러한 모듈에는 공통적인 특징이 있습니다:
+
+* 프로세스가 종료될 때까지 장시간 실행됩니다.
+* 다른 서비스에서 자주 액세스합니다.
+* 현재 프로세스 노드의 필수 구성 요소이며 이 모듈이 없으면 작동할 수 없습니다.
+
+이러한 모듈은 `고유 서비스 측면`에서 작성할 수 있으며, moon에서는 다음과 같은 특징이 있습니다.
+
+* 고유 서비스는 일반적으로 매우 중요하기 때문에 시작에 실패하면 서버가 계속 실행되지 않아야 합니다.
+* 이름은 고유하며, 다른 서비스에서 쉽게 액세스할 수 있도록 서비스 ID는 `moon.queriesservice(name)`를 사용하여 조회할 수 있습니다.
+* 프로세스 종료 프로세스를 쉽게 제어하려면 고유 서비스의 종료를 직접 제어해야 합니다. 예를 들어 데이터베이스 연결 서비스는 마지막으로 종료되어야 합니다.
+* 처리 및 응답성을 개선하기 위해 독점적으로 스레딩할 수 있습니다.
+
+1. 고유 서비스 만들기
+
+```lua
+moon.async(function()
+    local id = moon.new_service({
+        name = "worldmap",
+        file = "worldmap.lua",
+        unique = true --고유 서비스 마크
+    })
+    assert(id>0,"create service failed")
+end)
+```
+
+```lua
+moon.async(function()
+    local id = moon.new_service({
+        name = "worldmap",
+        file = "worldmap.lua",
+        unique = true,
+        threadid = 1, --id1의 스레드 독점 사용
+    })
+    assert(id>0,"create service failed")
+end)
+```
