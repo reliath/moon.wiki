@@ -227,3 +227,93 @@ moon.async(function()
     assert(id>0,"create service failed")
 end)
 ```
+
+2. 하나의 서비스 output
+* 우아한 종료
+
+처리할 메시지를 등록하면 프로세스가 종료되면 bootstrap 서비스가 논리적 순서대로 다른 고유 서비스에 메시지를 보냅니다.
+
+```lua
+function CMD.Shutdown()
+    moon.quit()
+end
+```
+
+* 자동종료
+
+```lua
+---이 함수는 프로세스가 정상적으로 종료될 때 호출됩니다.
+moon.shutdown(function()
+    --- do something
+    moon.quit()
+end)
+```
+
+* 강제 탈퇴
+```lua
+--other service
+moon.kill(id)
+```
+
+3. 고유 서비스 검색
+
+```lua
+local id = moon.queryservice("worldmap")
+assert(id>0, "queryservice worldmap failed")
+moon.send("lua", id, arg1, arg2, arg3, ...)
+```
+
+## 공통 서비스
+일부 게임 모듈은 런타임에 동적으로 생성 및 삭제해야 하며 일반적으로 여러 인스턴스 간에 연결이 없습니다. 서버 부하를 증가시키는 멀티코어 기능을 활용하기 위해 이러한 모듈을 공통 서비스로 나타낼 수 있습니다. 예를 들어, 복제 시나리오, MOBA 게임용 방 등이 있습니다. 공통 서비스는 보통 로직으로 만들어지며 사용자가 직접 저장해야 하므로 moon.queryservice를 사용하여 서비스 ID를 쿼리할 수 없습니다.
+
+```lua
+local roomid = 0
+local rooms = {}
+
+moon.async(function()
+    for i=1,100 do
+        local addr = moon.new_service({
+            name = "room",
+            file = "room.lua",
+        })
+
+        roomid = roomid + 1
+        rooms[roomid] = addr ---나만의 매핑 관계 저장
+    end
+end)
+```
+
+일반 서비스는 프로세스 종료 신호를 받으면 종료되므로 특정 명령줄 스크립트를 작성할 때 일부 코드를 간소화할 수 있는 이점이 있습니다. 일반 서비스의 종료를 제어해야 하는 경우 기본 종료 로직을 재정의하여 수동으로 관리할 수 있습니다.
+
+```lua
+moon.shutdown(function ()
+    --do nothing
+end)
+
+--그런 다음 관리형 서비스에서 메시지를 전송하여 정상적으로 종료합니다.
+```
+
+서비스 생성 시 추가 매개변수를 전달할 수 있습니다.
+
+```lua
+moon.async(function()
+    local id = moon.new_service({
+        name = "worldmap",
+        file = "worldmap.lua",
+        unique = true,
+        threadid = 1, --id1 의 스레드 독점 사용
+        test_arg1 = 1001,
+        test_arg2 = "hello",
+        test_arg3 = {a=1,b=2,c=3}
+    })
+    assert(id>0,"create service failed")
+end)
+```
+
+worldmap.lua
+
+```lua
+local moon = require("moon")
+local conf = ...
+print_r(conf) --위에서 전달한 서비스 구성을 인쇄합니다.
+```
